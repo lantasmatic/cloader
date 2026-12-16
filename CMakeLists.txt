@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 
 project(
     cloader
-    VERSION 1.0.0
+    VERSION 1.0.1
     DESCRIPTION "A tiny cross-platform C++ class loader library."
     HOMEPAGE_URL "https://github.com/lantasmatic/cloader"
     LANGUAGES CXX
