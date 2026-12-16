@@ -4,7 +4,7 @@ project(
     cloader
     VERSION 1.0.0
     DESCRIPTION "A tiny cross-platform C++ class loader library."
-    HOMEPAGE_URL "https://github.com/Lord-Turmoil/cloader"
+    HOMEPAGE_URL "https://github.com/lantasmatic/cloader"
     LANGUAGES CXX
 )
     
