@@ -3,6 +3,7 @@
 > A tiny cross-platform C++ class loader library.
 
 [![CI](https://github.com/lantasmatic/cloader/actions/workflows/ci.yml/badge.svg)](https://github.com/lantasmatic/cloader/actions/workflows/ci.yml)
+[![Deploy Docs](https://github.com/lantasmatic/cloader/actions/workflows/docs.yml/badge.svg)](https://github.com/lantasmatic/cloader/actions/workflows/docs.yml)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
