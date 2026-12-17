@@ -8,6 +8,7 @@
 #include "cloader/Exception.h"
 #include "cloader/details/Logging.h"
 
+#include <filesystem>
 #include <format>
 #include <stdexcept>
 #include <string>
@@ -18,21 +19,71 @@
 namespace
 {
 
-std::unordered_map<void*, std::string> sHandleToFilepath;
-
-void SetFilepathForHandle(void* handle, const std::string& filepath)
+struct LibraryHandleInfo
 {
-    sHandleToFilepath[handle] = filepath;
-}
+    void* Handle;
+    int RefCount;
+    std::filesystem::path Filepath;
+};
 
-const std::string& GetFilepathForHandle(void* handle)
+std::unordered_map<void*, LibraryHandleInfo> sHandleToLibraryInfo;
+
+LibraryHandleInfo GetHandleInfo(void* handle)
 {
-    auto it = sHandleToFilepath.find(handle);
-    if (it == sHandleToFilepath.end())
+    auto it = sHandleToLibraryInfo.find(handle);
+    if (it == sHandleToLibraryInfo.end())
     {
         throw cloader::InvalidArgumentException("Invalid library handle");
     }
     return it->second;
+}
+
+LibraryHandleInfo FindHandleWithFilepath(const std::filesystem::path& filepath)
+{
+    for (const auto& [handle, info] : sHandleToLibraryInfo)
+    {
+        if (info.Filepath == filepath)
+        {
+            return info;
+        }
+    }
+    return { nullptr, 0, std::filesystem::path() };
+}
+
+void IncreaseRefCount(void* handle, const std::filesystem::path& filepath)
+{
+    auto it = sHandleToLibraryInfo.find(handle);
+    if (it == sHandleToLibraryInfo.end())
+    {
+        sHandleToLibraryInfo[handle] = { handle, 1, filepath };
+    }
+    else
+    {
+        if (it->second.Filepath != filepath)
+        {
+            throw cloader::InvalidArgumentException(
+                std::format("Library handle '{}' is already associated with a different filepath '{}'", handle,
+                            it->second.Filepath.string()));
+        }
+        it->second.RefCount++;
+    }
+}
+
+LibraryHandleInfo DecreaseRefCount(void* handle)
+{
+    auto it = sHandleToLibraryInfo.find(handle);
+    if (it == sHandleToLibraryInfo.end())
+    {
+        throw cloader::InvalidArgumentException(
+            std::format("Library handle '{}' is not associated with any loaded library", handle));
+    }
+    it->second.RefCount--;
+    LibraryHandleInfo info = it->second;
+    if (it->second.RefCount <= 0)
+    {
+        sHandleToLibraryInfo.erase(it);
+    }
+    return info;
 }
 
 } // namespace
@@ -47,34 +98,56 @@ void* LoadLibraryFromFile(const char* filepath)
         throw cloader::InvalidArgumentException("Path to the library cannot be null or empty");
     }
 
-    dlerror(); // clear existing errors
-
-    void* handle = dlopen(filepath, RTLD_LAZY | RTLD_LOCAL);
-    if (!handle)
+    std::filesystem::path path;
+    try
     {
-        logging::LogError(std::format("Failed to load library '{}': {}", filepath, dlerror()));
+        path = std::filesystem::canonical(filepath);
+    }
+    catch (const std::filesystem::filesystem_error& e)
+    {
+        logging::LogError(std::format("Failed to load library '{}': {}", filepath, e.what()));
         throw cloader::FileNotFoundException(filepath);
     }
-    SetFilepathForHandle(handle, filepath);
+
+    LibraryHandleInfo info = FindHandleWithFilepath(path);
+    if (!info.Handle)
+    {
+        dlerror(); // clear existing errors
+        void* handle = dlopen(filepath, RTLD_LAZY | RTLD_LOCAL);
+        if (!handle)
+        {
+            logging::LogError(std::format("Failed to load library '{}': {}", filepath, dlerror()));
+            throw cloader::FileNotFoundException(filepath);
+        }
+        info.Handle = handle;
+    }
+    IncreaseRefCount(info.Handle, path);
 
     logging::LogDebug(std::format("Library loaded: '{}'", filepath));
 
-    return handle;
+    return info.Handle;
 }
 
 void UnloadLibrary(void* handle) noexcept
 {
-    if (handle)
+    if (!handle)
     {
-        std::string filepath = GetFilepathForHandle(handle);
-        if (dlclose(handle) != 0)
-        {
-            logging::LogError(std::format("Failed to unload library '{}': {}", filepath, dlerror()));
-        }
-        else
-        {
-            logging::LogDebug(std::format("Library unloaded: '{}'", filepath));
-        }
+        return;
+    }
+
+    LibraryHandleInfo info = DecreaseRefCount(handle);
+    if (info.RefCount > 0)
+    {
+        return;
+    }
+
+    if (dlclose(handle) != 0)
+    {
+        logging::LogError(std::format("Failed to unload library '{}': {}", info.Filepath.string(), dlerror()));
+    }
+    else
+    {
+        logging::LogDebug(std::format("Library unloaded: '{}'", info.Filepath.string()));
     }
 }
 
@@ -93,9 +166,9 @@ void* LoadSymbolFromLibrary(void* handle, const char* symbolName)
     void* symbol = dlsym(handle, symbolName);
     if (!symbol)
     {
-        std::string filepath = GetFilepathForHandle(handle);
-        logging::LogWarning(
-            std::format("Failed to resolve symbol '{}' in library '{}': {}", symbolName, filepath, dlerror()));
+        LibraryHandleInfo info = GetHandleInfo(handle);
+        logging::LogWarning(std::format("Failed to resolve symbol '{}' in library '{}': {}", symbolName,
+                                        info.Filepath.string(), dlerror()));
     }
     return symbol;
 }
